@@ -1,5 +1,9 @@
 name: Build nifiplayer APK
 
+concurrency:
+  group: nifiplayer-apk-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   workflow_dispatch:
   push:
@@ -147,6 +151,11 @@ jobs:
               s = s.replace('</application>', service + '\n    </application>', 1)
           p.write_text(s)
           PY
+
+      - name: Dart format and static analysis
+        run: |
+          dart format lib/main.dart
+          flutter analyze
 
       - name: Build release APK
         run: flutter build apk --release
