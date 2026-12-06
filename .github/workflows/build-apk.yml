@@ -3,7 +3,7 @@ name: Build nifiplayer APK
 on:
   workflow_dispatch:
   push:
-    branches: [ main ]
+    branches: [ main, 'redesign/**' ]
 
 jobs:
   build:
@@ -92,6 +92,13 @@ jobs:
 
       - name: Get dependencies
         run: flutter pub get
+
+      - name: Patch legacy on_audio_query Android manifest
+        run: |
+          MANIFEST="$HOME/.pub-cache/hosted/pub.dev/on_audio_query_android-1.1.0/android/src/main/AndroidManifest.xml"
+          if [ -f "$MANIFEST" ]; then
+            sed -i 's/ package="com.lucasjosino.on_audio_query"//' "$MANIFEST"
+          fi
 
       - name: Build release APK
         run: flutter build apk --release
