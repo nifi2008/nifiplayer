@@ -100,6 +100,19 @@ jobs:
             sed -i 's/ package="com.lucasjosino.on_audio_query"//' "$MANIFEST"
           fi
 
+      - name: Install Android SDK 35
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35"
+
+      - name: Fix app and audio plugin compile SDK
+        run: |
+          if [ -f android/app/build.gradle ]; then
+            sed -i 's/compileSdkVersion flutter.compileSdkVersion/compileSdkVersion 35/g; s/compileSdk flutter.compileSdkVersion/compileSdk 35/g' android/app/build.gradle
+          fi
+          PLUGIN="$HOME/.pub-cache/hosted/pub.dev/on_audio_query_android-1.1.0/android/build.gradle"
+          if [ -f "$PLUGIN" ]; then
+            sed -i 's/compileSdkVersion 33/compileSdkVersion 35/g; s/compileSdk 33/compileSdk 35/g' "$PLUGIN"
+          fi
+
       - name: Build release APK
         run: flutter build apk --release
 
