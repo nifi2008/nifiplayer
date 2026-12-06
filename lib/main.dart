@@ -243,11 +243,17 @@ String formatDuration(int milliseconds) {
 class HomeScreen extends StatefulWidget {
   final bool isDark;
   final VoidCallback onToggleTheme;
+  final PlayerTheme theme;
+  final String language;
+  final VoidCallback onOpenSettings;
 
   const HomeScreen({
     super.key,
     required this.isDark,
     required this.onToggleTheme,
+    required this.theme,
+    required this.language,
+    required this.onOpenSettings,
   });
 
   @override
@@ -538,6 +544,10 @@ class _HomeScreenState extends State<HomeScreen> {
                 : Icons.dark_mode_rounded),
           ),
           const SizedBox(width: 4),
+          IconButton.filledTonal(
+            onPressed: widget.onOpenSettings,
+            icon: const Icon(Icons.settings_rounded),
+          ),
           IconButton.filledTonal(
             onPressed: _loadSongs,
             icon: const Icon(Icons.refresh_rounded),
