@@ -1029,11 +1029,25 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
                       child: Row(
                         children: [
-                          IconButton(
-                            onPressed: () => Navigator.of(context).maybePop(),
-                            tooltip: 'بازگشت به کتابخانه',
-                            icon: const Icon(Icons.keyboard_arrow_down_rounded,
-                                size: 30),
+                          TextButton.icon(
+                            onPressed: () {
+                              // Always return to the library (the first route),
+                              // even if another route was accidentally left above it.
+                              Navigator.of(context, rootNavigator: true)
+                                  .popUntil((route) => route.isFirst);
+                            },
+                            icon: const Icon(Icons.arrow_back_rounded, size: 20),
+                            label: const Text(
+                              'بازگشت به منو',
+                              style: TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                            style: TextButton.styleFrom(
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 8,
+                              ),
+                            ),
                           ),
                           const Expanded(
                             child: Text(
