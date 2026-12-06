@@ -113,6 +113,41 @@ jobs:
             sed -i 's/compileSdkVersion 33/compileSdkVersion 35/g; s/compileSdk 33/compileSdk 35/g' "$PLUGIN"
           fi
 
+      - name: Configure Android background audio service
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("android/app/src/main/AndroidManifest.xml")
+          s = p.read_text()
+          permissions = [
+              '    <uses-permission android:name="android.permission.WAKE_LOCK" />',
+              '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />',
+              '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />',
+          ]
+          for permission in permissions:
+              if permission.split('"')[1] not in s:
+                  s = s.replace('<application', permission + '\\n    <application', 1)
+          s = s.replace('android:name=".MainActivity"', 'android:name="com.ryanheise.audioservice.AudioServiceActivity"')
+          service = """
+              <service android:name="com.ryanheise.audioservice.AudioService"
+                  android:foregroundServiceType="mediaPlayback"
+                  android:exported="true">
+                  <intent-filter>
+                      <action android:name="android.media.browse.MediaBrowserService" />
+                  </intent-filter>
+              </service>
+              <receiver android:name="com.ryanheise.audioservice.MediaButtonReceiver"
+                  android:exported="true">
+                  <intent-filter>
+                      <action android:name="android.intent.action.MEDIA_BUTTON" />
+                  </intent-filter>
+              </receiver>
+          """
+          if 'com.ryanheise.audioservice.AudioService' not in s:
+              s = s.replace('</application>', service + '\\n    </application>', 1)
+          p.write_text(s)
+          PY
+
       - name: Build release APK
         run: flutter build apk --release
 
