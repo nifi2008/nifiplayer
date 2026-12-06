@@ -34,6 +34,7 @@ class NifiPlayerApp extends StatefulWidget {
 }
 
 class _NifiPlayerAppState extends State<NifiPlayerApp> {
+  final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   PlayerTheme _theme = PlayerTheme.midnight;
   String _language = 'fa';
   bool _settingsLoaded = false;
@@ -119,6 +120,7 @@ class _NifiPlayerAppState extends State<NifiPlayerApp> {
     final light = _makeTheme(Brightness.light);
     return MaterialApp(
       title: 'NifiPlayer',
+      navigatorKey: _navigatorKey,
       debugShowCheckedModeBanner: false,
       themeMode: _theme == PlayerTheme.light ? ThemeMode.light : ThemeMode.dark,
       theme: light,
@@ -132,7 +134,7 @@ class _NifiPlayerAppState extends State<NifiPlayerApp> {
         theme: _theme,
         language: _language,
         onOpenSettings: () async {
-          final result = await Navigator.of(context).push<({PlayerTheme theme, String language})>(
+          final result = await _navigatorKey.currentState?.push<({PlayerTheme theme, String language})>(
             MaterialPageRoute(
               builder: (_) => SettingsScreen(theme: _theme, language: _language),
             ),
@@ -299,6 +301,18 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _loadSongs();
+    _requestNotificationPermission();
+  }
+
+  Future<void> _requestNotificationPermission() async {
+    try {
+      final status = await Permission.notification.status;
+      if (status.isDenied) {
+        await Permission.notification.request();
+      }
+    } catch (_) {
+      // Notification permission is not available on every Android version.
+    }
   }
 
   @override
