@@ -289,6 +289,9 @@ class _HomeScreenState extends State<HomeScreen> {
         case 'path':
           result = a.data.toLowerCase().compareTo(b.data.toLowerCase());
           break;
+        case 'dateAdded':
+          result = (a.dateAdded ?? 0).compareTo(b.dateAdded ?? 0);
+          break;
         default:
           result = a.title.toLowerCase().compareTo(b.title.toLowerCase());
       }
@@ -437,6 +440,9 @@ class _HomeScreenState extends State<HomeScreen> {
           break;
         case 'path':
           result = a.data.toLowerCase().compareTo(b.data.toLowerCase());
+          break;
+        case 'dateAdded':
+          result = (a.dateAdded ?? 0).compareTo(b.dateAdded ?? 0);
           break;
         default:
           result = a.title.toLowerCase().compareTo(b.title.toLowerCase());
@@ -643,6 +649,7 @@ class _HomeScreenState extends State<HomeScreen> {
               PopupMenuItem(value: 'artist', child: Text('بر اساس خواننده')),
               PopupMenuItem(value: 'duration', child: Text('بر اساس مدت زمان')),
               PopupMenuItem(value: 'path', child: Text('بر اساس مسیر فایل')),
+              PopupMenuItem(value: 'dateAdded', child: Text('بر اساس زمان اضافه‌شدن به دستگاه')),
               PopupMenuDivider(),
               PopupMenuItem(value: 'direction', child: Text('تغییر صعودی / نزولی')),
             ],
@@ -821,7 +828,7 @@ class _HomeScreenState extends State<HomeScreen> {
       builder: (context, indexSnapshot) {
         final index = indexSnapshot.data ?? 0;
         final songs = _playableSongs;
-        if (songs.isEmpty || index >= songs.length) {
+        if (!_hasStarted || songs.isEmpty || index < 0 || index >= songs.length) {
           return const SizedBox.shrink();
         }
         final song = songs[index];
@@ -834,7 +841,9 @@ class _HomeScreenState extends State<HomeScreen> {
               borderRadius: BorderRadius.circular(18),
               child: InkWell(
                 borderRadius: BorderRadius.circular(18),
-                onTap: () => Navigator.of(context).push(
+                onTap: () {
+                  if (!mounted) return;
+                  Navigator.of(context).push(
                   MaterialPageRoute(
                     builder: (_) => PlayerScreen(
                       player: _player,
@@ -843,7 +852,8 @@ class _HomeScreenState extends State<HomeScreen> {
                       onToggleFavorite: _toggleFavorite,
                     ),
                   ),
-                ),
+                );
+                },
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
                       horizontal: 12, vertical: 9),
@@ -1020,7 +1030,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       child: Row(
                         children: [
                           IconButton(
-                            onPressed: () => Navigator.pop(context),
+                            onPressed: () => Navigator.of(context).maybePop(),
+                            tooltip: 'بازگشت به کتابخانه',
                             icon: const Icon(Icons.keyboard_arrow_down_rounded,
                                 size: 30),
                           ),
