@@ -110,8 +110,27 @@ class _HomeScreenState extends State<HomeScreen> {
   String _sortMode = 'title';
   bool _ascending = true;
 
-  List<SongModel> get _playableSongs =>
-      _songs.where((song) => song.uri != null).toList();
+  List<SongModel> get _playableSongs {
+    final songs = _songs.where((song) => song.uri != null).toList();
+    songs.sort((a, b) {
+      int result;
+      switch (_sortMode) {
+        case 'artist':
+          result = (a.artist ?? '').toLowerCase().compareTo((b.artist ?? '').toLowerCase());
+          break;
+        case 'duration':
+          result = (a.duration ?? 0).compareTo(b.duration ?? 0);
+          break;
+        case 'path':
+          result = a.data.toLowerCase().compareTo(b.data.toLowerCase());
+          break;
+        default:
+          result = a.title.toLowerCase().compareTo(b.title.toLowerCase());
+      }
+      return _ascending ? result : -result;
+    });
+    return songs;
+  }
 
   @override
   void initState() {
