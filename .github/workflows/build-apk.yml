@@ -35,6 +35,54 @@ jobs:
             flutter create --platforms=android --project-name nifiplayer --org com.nifi .
           fi
 
+      - name: Configure release signing
+        if: ${{ secrets.KEYSTORE_BASE64 != '' && secrets.KEYSTORE_PASSWORD != '' && secrets.KEY_ALIAS != '' && secrets.KEY_PASSWORD != '' }}
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import base64, os
+          from pathlib import Path
+          app = Path('android/app')
+          (app / 'nifiplayer-release.jks').write_bytes(base64.b64decode(os.environ['KEYSTORE_BASE64']))
+          props = 'storeFile=nifiplayer-release.jks\nstorePassword=' + os.environ['KEYSTORE_PASSWORD'] + '\nkeyAlias=' + os.environ['KEY_ALIAS'] + '\nkeyPassword=' + os.environ['KEY_PASSWORD'] + '\n'
+          (app / 'key.properties').write_text(props)
+          kts = app / 'build.gradle.kts'
+          if kts.exists():
+              s = kts.read_text()
+              s = s.replace('android {', '''val keystoreProperties = java.util.Properties().apply { load(rootProject.file("app/key.properties").inputStream()) }
+          android {
+              signingConfigs {
+                  create("release") {
+                      storeFile = file(keystoreProperties["storeFile"] as String)
+                      storePassword = keystoreProperties["storePassword"] as String
+                      keyAlias = keystoreProperties["keyAlias"] as String
+                      keyPassword = keystoreProperties["keyPassword"] as String
+                  }
+              }''', 1)
+              s = s.replace('signingConfig = signingConfigs.debug', 'signingConfig = signingConfigs.getByName("release")')
+              kts.write_text(s)
+          else:
+              groovy = app / 'build.gradle'
+              s = groovy.read_text()
+              s = s.replace('android {', '''def keystoreProperties = new Properties()
+          keystoreProperties.load(rootProject.file("app/key.properties").newDataInputStream())
+          android {
+              signingConfigs {
+                  release {
+                      storeFile file(keystoreProperties['storeFile'])
+                      storePassword keystoreProperties['storePassword']
+                      keyAlias keystoreProperties['keyAlias']
+                      keyPassword keystoreProperties['keyPassword']
+                  }
+              }''', 1)
+              s = s.replace('signingConfig signingConfigs.debug', 'signingConfig signingConfigs.release')
+              groovy.write_text(s)
+          PY
+
       - name: Ensure audio and notification permissions
         run: |
           python3 - <<'PY'
