@@ -5,6 +5,11 @@ import 'package:permission_handler/permission_handler.dart';
 
 void main() => runApp(const NifiPlayerApp());
 
+const _ink = Color(0xFF090B14);
+const _panel = Color(0xFF151A2B);
+const _violet = Color(0xFF9B7BFF);
+const _cyan = Color(0xFF63D9E8);
+
 class NifiPlayerApp extends StatefulWidget {
   const NifiPlayerApp({super.key});
 
@@ -15,78 +20,65 @@ class NifiPlayerApp extends StatefulWidget {
 class _NifiPlayerAppState extends State<NifiPlayerApp> {
   ThemeMode _themeMode = ThemeMode.dark;
 
-  void _toggleTheme() {
-    setState(() {
-      _themeMode =
-          _themeMode == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;
-    });
-  }
-
-  ThemeData _buildTheme(Brightness brightness) {
-    return ThemeData(
-      useMaterial3: true,
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: const Color(0xFF7C4DFF),
-        brightness: brightness,
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
+    final dark = ThemeData(
+      useMaterial3: true,
+      brightness: Brightness.dark,
+      scaffoldBackgroundColor: _ink,
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: _violet,
+        brightness: Brightness.dark,
+        surface: _panel,
+      ),
+      appBarTheme: const AppBarTheme(
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+      ),
+      sliderTheme: SliderThemeData(
+        activeTrackColor: _violet,
+        inactiveTrackColor: Colors.white12,
+        thumbColor: Colors.white,
+        overlayColor: _violet.withValues(alpha: .16),
+      ),
+    );
+    final light = ThemeData(
+      useMaterial3: true,
+      brightness: Brightness.light,
+      colorScheme: ColorScheme.fromSeed(seedColor: _violet),
+    );
     return MaterialApp(
-      title: 'nifiplayer',
+      title: 'NifiPlayer',
       debugShowCheckedModeBanner: false,
       themeMode: _themeMode,
-      theme: _buildTheme(Brightness.light),
-      darkTheme: _buildTheme(Brightness.dark),
-      home: HomeScreen(onToggleTheme: _toggleTheme),
-    );
-  }
-}
-
-class NifiLogo extends StatelessWidget {
-  final double size;
-  const NifiLogo({super.key, this.size = 120});
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [cs.primary, cs.tertiary],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        borderRadius: BorderRadius.circular(size * 0.3),
-        boxShadow: [
-          BoxShadow(
-            color: cs.primary.withValues(alpha: 0.4),
-            blurRadius: 30,
-            offset: const Offset(0, 12),
-          ),
-        ],
+      theme: light,
+      darkTheme: dark,
+      home: HomeScreen(
+        isDark: _themeMode == ThemeMode.dark,
+        onToggleTheme: () => setState(() {
+          _themeMode =
+              _themeMode == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;
+        }),
       ),
-      child: Icon(Icons.music_note_rounded,
-          size: size * 0.5, color: cs.onPrimary),
     );
   }
 }
 
-String formatDuration(int ms) {
-  final d = Duration(milliseconds: ms);
-  final m = d.inMinutes.toString();
-  final s = (d.inSeconds % 60).toString().padLeft(2, '0');
-  return '$m:$s';
+String formatDuration(int milliseconds) {
+  final duration = Duration(milliseconds: milliseconds < 0 ? 0 : milliseconds);
+  return '${duration.inMinutes}:${(duration.inSeconds % 60).toString().padLeft(2, '0')}';
 }
 
-/// صفحه‌ی اصلی: فهرست همه‌ی فایل‌های صوتی گوشی
 class HomeScreen extends StatefulWidget {
+  final bool isDark;
   final VoidCallback onToggleTheme;
-  const HomeScreen({super.key, required this.onToggleTheme});
+
+  const HomeScreen({
+    super.key,
+    required this.isDark,
+    required this.onToggleTheme,
+  });
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -95,10 +87,16 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   final OnAudioQuery _audioQuery = OnAudioQuery();
   final AudioPlayer _player = AudioPlayer();
-
+  final TextEditingController _search = TextEditingController();
   List<SongModel> _songs = [];
+  final Set<int> _favorites = {};
   bool _loading = true;
   bool _permissionDenied = false;
+  bool _favoritesOnly = false;
+  bool _hasStarted = false;
+
+  List<SongModel> get _playableSongs =>
+      _songs.where((song) => song.uri != null).toList();
 
   @override
   void initState() {
@@ -108,141 +106,555 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    _search.dispose();
     _player.dispose();
     super.dispose();
   }
 
   Future<void> _loadSongs() async {
-    setState(() {
-      _loading = true;
-      _permissionDenied = false;
-    });
-
-    final granted = await _audioQuery.permissionsRequest() ||
-        await Permission.audio.request().isGranted ||
-        await Permission.storage.request().isGranted;
-
-    if (!granted) {
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _permissionDenied = false;
+      });
+    }
+    try {
+      var granted = await _audioQuery.permissionsRequest();
+      if (!granted) {
+        granted = await Permission.audio.request().isGranted;
+      }
+      if (!granted) {
+        granted = await Permission.storage.request().isGranted;
+      }
+      if (!granted) {
+        if (mounted) {
+          setState(() {
+            _loading = false;
+            _permissionDenied = true;
+          });
+        }
+        return;
+      }
+      final songs = await _audioQuery.querySongs(
+        sortType: SongSortType.TITLE,
+        orderType: OrderType.ASC_OR_SMALLER,
+        uriType: UriType.EXTERNAL,
+        ignoreCase: true,
+      );
+      if (!mounted) return;
+      setState(() {
+        _songs = songs;
+        _loading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
       setState(() {
         _loading = false;
         _permissionDenied = true;
       });
-      return;
     }
-
-    final songs = await _audioQuery.querySongs(
-      sortType: SongSortType.TITLE,
-      orderType: OrderType.ASC_OR_SMALLER,
-      uriType: UriType.EXTERNAL,
-      ignoreCase: true,
-    );
-
-    if (!mounted) return;
-    setState(() {
-      _songs = songs;
-      _loading = false;
-    });
   }
 
-  Future<void> _playSong(int index) async {
-    final sources = _songs
-        .where((s) => s.uri != null)
-        .map((s) => AudioSource.uri(Uri.parse(s.uri!)))
-        .toList();
+  Future<void> _playSong(SongModel song) async {
+    final songs = _playableSongs;
+    final index = songs.indexWhere((item) => item.id == song.id);
+    if (index < 0) return;
+    try {
+      final source = ConcatenatingAudioSource(
+        children: songs
+            .map((item) => AudioSource.uri(Uri.parse(item.uri!)))
+            .toList(),
+      );
+      await _player.setAudioSource(source, initialIndex: index);
+      await _player.play();
+      if (!mounted) return;
+      setState(() => _hasStarted = true);
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => PlayerScreen(
+            player: _player,
+            songs: songs,
+            favorites: _favorites,
+            onToggleFavorite: _toggleFavorite,
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('پخش این آهنگ ممکن نیست: $error')),
+      );
+    }
+  }
 
-    await _player.setAudioSource(
-      ConcatenatingAudioSource(children: sources),
-      initialIndex: index,
-    );
-    _player.play();
-
-    if (!mounted) return;
-    Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => PlayerScreen(player: _player, songs: _songs),
-    ));
+  void _toggleFavorite(int id) {
+    setState(() {
+      if (!_favorites.add(id)) _favorites.remove(id);
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('nifiplayer',
-            style: TextStyle(fontWeight: FontWeight.bold, letterSpacing: 1)),
-        centerTitle: true,
-        actions: [
-          IconButton(
-            icon: Icon(Theme.of(context).brightness == Brightness.dark
-                ? Icons.light_mode_rounded
-                : Icons.dark_mode_rounded),
-            onPressed: widget.onToggleTheme,
+    final filtered = _songs.where((song) {
+      final matchesSearch = song.title.toLowerCase().contains(
+            _search.text.trim().toLowerCase(),
+          ) ||
+          (song.artist ?? '').toLowerCase().contains(
+                _search.text.trim().toLowerCase(),
+              );
+      return matchesSearch &&
+          (!_favoritesOnly || _favorites.contains(song.id));
+    }).toList();
+
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(
+        body: SafeArea(
+          child: RefreshIndicator(
+            onRefresh: _loadSongs,
+            child: CustomScrollView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              slivers: [
+                SliverToBoxAdapter(child: _buildHeader()),
+                SliverToBoxAdapter(child: _buildSearch()),
+                SliverToBoxAdapter(child: _buildSectionHeader(filtered.length)),
+                if (_loading)
+                  const SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: Center(child: CircularProgressIndicator()),
+                  )
+                else if (_permissionDenied)
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: _emptyState(
+                      Icons.folder_off_rounded,
+                      'اجازه دسترسی لازم است',
+                      'برای نمایش آهنگ‌های گوشی، دسترسی فایل‌های صوتی را فعال کن.',
+                      'دادن دسترسی',
+                      _loadSongs,
+                    ),
+                  )
+                else if (filtered.isEmpty)
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: _emptyState(
+                      Icons.music_off_rounded,
+                      _songs.isEmpty ? 'هنوز آهنگی پیدا نشد' : 'نتیجه‌ای پیدا نشد',
+                      _songs.isEmpty
+                          ? 'آهنگ‌های ذخیره‌شده در گوشی بعد از اسکن اینجا نمایش داده می‌شوند.'
+                          : 'عبارت جست‌وجو یا فیلتر علاقه‌مندی‌ها را تغییر بده.',
+                      'اسکن دوباره',
+                      _loadSongs,
+                    ),
+                  )
+                else
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(18, 0, 18, 24),
+                    sliver: SliverList(
+                      delegate: SliverChildBuilderDelegate(
+                        (context, index) => _songTile(filtered[index]),
+                        childCount: filtered.length,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
-          IconButton(
-            icon: const Icon(Icons.refresh_rounded),
-            onPressed: _loadSongs,
-          ),
-        ],
+        ),
+        bottomNavigationBar: _hasStarted ? _miniPlayer() : null,
       ),
-      body: _buildBody(),
     );
   }
 
-  Widget _buildBody() {
-    if (_loading) {
-      return const Center(child: CircularProgressIndicator());
-    }
+  Widget _buildHeader() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(22, 18, 22, 20),
+      child: Row(
+        children: [
+          Container(
+            width: 48,
+            height: 48,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(17),
+              gradient: const LinearGradient(
+                colors: [_violet, _cyan],
+                begin: Alignment.topRight,
+                end: Alignment.bottomLeft,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: _violet.withValues(alpha: .25),
+                  blurRadius: 22,
+                  offset: const Offset(0, 8),
+                ),
+              ],
+            ),
+            child: const Icon(Icons.graphic_eq_rounded,
+                color: Colors.white, size: 29),
+          ),
+          const SizedBox(width: 13),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'NIFI PLAYER',
+                  style: TextStyle(
+                    fontSize: 19,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 1.4,
+                  ),
+                ),
+                Text(
+                  'موسیقی، با حال‌وهوای تو',
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    fontSize: 12,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          IconButton.filledTonal(
+            onPressed: widget.onToggleTheme,
+            icon: Icon(widget.isDark
+                ? Icons.light_mode_rounded
+                : Icons.dark_mode_rounded),
+          ),
+          const SizedBox(width: 4),
+          IconButton.filledTonal(
+            onPressed: _loadSongs,
+            icon: const Icon(Icons.refresh_rounded),
+          ),
+        ],
+      ),
+    );
+  }
 
-    if (_permissionDenied) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
-                'برای پیدا کردن آهنگ‌ها، دسترسی به فایل‌های صوتی لازم است.',
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 16),
-              FilledButton(
-                onPressed: _loadSongs,
-                child: const Text('دادن دسترسی'),
-              ),
-            ],
+  Widget _buildSearch() {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 18),
+      child: Container(
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.surface,
+          borderRadius: BorderRadius.circular(19),
+          border: Border.all(color: Colors.white.withValues(alpha: .06)),
+        ),
+        child: TextField(
+          controller: _search,
+          onChanged: (_) => setState(() {}),
+          decoration: InputDecoration(
+            hintText: 'جست‌وجوی آهنگ یا خواننده...',
+            hintStyle: TextStyle(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+              fontSize: 13,
+            ),
+            prefixIcon: const Icon(Icons.search_rounded),
+            suffixIcon: _search.text.isEmpty
+                ? null
+                : IconButton(
+                    onPressed: () {
+                      _search.clear();
+                      setState(() {});
+                    },
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+            border: InputBorder.none,
+            contentPadding: const EdgeInsets.symmetric(vertical: 17),
           ),
         ),
-      );
-    }
+      ),
+    );
+  }
 
-    if (_songs.isEmpty) {
-      return const Center(child: Text('هیچ فایل صوتی‌ای در گوشی پیدا نشد.'));
-    }
-
-    return ListView.builder(
-      padding: const EdgeInsets.only(bottom: 24),
-      itemCount: _songs.length,
-      itemBuilder: (_, i) {
-        final song = _songs[i];
-        return ListTile(
-          leading: const NifiLogo(size: 48),
-          title: Text(song.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-          subtitle: Text(
-            song.artist ?? 'ناشناخته',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+  Widget _buildSectionHeader(int count) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(22, 27, 22, 14),
+      child: Row(
+        children: [
+          const Expanded(
+            child: Text(
+              'کتابخانه موسیقی',
+              style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
+            ),
           ),
-          trailing: Text(formatDuration(song.duration ?? 0)),
-          onTap: () => _playSong(i),
+          _filterChip('همه', !_favoritesOnly, () {
+            setState(() => _favoritesOnly = false);
+          }),
+          const SizedBox(width: 7),
+          _filterChip('پسندیده‌ها', _favoritesOnly, () {
+            setState(() => _favoritesOnly = true);
+          }),
+          const SizedBox(width: 8),
+          Text(
+            '$count',
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+              fontSize: 12,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _filterChip(String label, bool selected, VoidCallback onTap) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(30),
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: selected ? _violet.withValues(alpha: .2) : Colors.transparent,
+          borderRadius: BorderRadius.circular(30),
+          border: Border.all(
+            color: selected ? _violet.withValues(alpha: .65) : Colors.white12,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11,
+            color: selected ? _violet : null,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _songTile(SongModel song) {
+    final liked = _favorites.contains(song.id);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 9),
+      child: Material(
+        color: Theme.of(context).colorScheme.surface.withValues(alpha: .82),
+        borderRadius: BorderRadius.circular(18),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: () => _playSong(song),
+          child: Padding(
+            padding: const EdgeInsets.all(10),
+            child: Row(
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(13),
+                  child: QueryArtworkWidget(
+                    id: song.id,
+                    type: ArtworkType.AUDIO,
+                    artworkWidth: 54,
+                    artworkHeight: 54,
+                    artworkFit: BoxFit.cover,
+                    nullArtworkWidget: Container(
+                      width: 54,
+                      height: 54,
+                      decoration: const BoxDecoration(
+                        gradient: LinearGradient(
+                          colors: [Color(0xFF38305C), Color(0xFF1B5260)],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                        ),
+                      ),
+                      child: const Icon(Icons.music_note_rounded,
+                          color: Colors.white70, size: 27),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        song.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: 13, fontWeight: FontWeight.w700),
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        song.artist == null || song.artist == '<unknown>'
+                            ? 'هنرمند ناشناس'
+                            : song.artist!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Text(
+                  formatDuration(song.duration ?? 0),
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    fontSize: 10,
+                  ),
+                ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => _toggleFavorite(song.id),
+                  icon: Icon(
+                    liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                    color: liked ? const Color(0xFFFF6B91) : null,
+                    size: 20,
+                  ),
+                ),
+                const Icon(Icons.play_circle_fill_rounded,
+                    color: _violet, size: 27),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _emptyState(
+    IconData icon,
+    String title,
+    String subtitle,
+    String button,
+    VoidCallback action,
+  ) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(30),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 58, color: _violet),
+            const SizedBox(height: 18),
+            Text(title,
+                style:
+                    const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 8),
+            Text(
+              subtitle,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+                height: 1.7,
+                fontSize: 12,
+              ),
+            ),
+            const SizedBox(height: 18),
+            FilledButton.icon(
+              onPressed: action,
+              icon: const Icon(Icons.refresh_rounded),
+              label: Text(button),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _miniPlayer() {
+    return StreamBuilder<int?>(
+      stream: _player.currentIndexStream,
+      builder: (context, indexSnapshot) {
+        final index = indexSnapshot.data ?? 0;
+        final songs = _playableSongs;
+        if (songs.isEmpty || index >= songs.length) {
+          return const SizedBox.shrink();
+        }
+        final song = songs[index];
+        return SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+            child: Material(
+              color: const Color(0xFF222039),
+              borderRadius: BorderRadius.circular(18),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(18),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => PlayerScreen(
+                      player: _player,
+                      songs: songs,
+                      favorites: _favorites,
+                      onToggleFavorite: _toggleFavorite,
+                    ),
+                  ),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 12, vertical: 9),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.album_rounded,
+                          color: _violet, size: 34),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(song.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700)),
+                            Text(song.artist ?? 'هنرمند ناشناس',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                    fontSize: 10, color: Colors.white60)),
+                          ],
+                        ),
+                      ),
+                      StreamBuilder<PlayerState>(
+                        stream: _player.playerStateStream,
+                        builder: (context, snapshot) {
+                          final playing = snapshot.data?.playing ?? false;
+                          return IconButton(
+                            onPressed: () =>
+                                playing ? _player.pause() : _player.play(),
+                            icon: Icon(
+                              playing
+                                  ? Icons.pause_rounded
+                                  : Icons.play_arrow_rounded,
+                              color: Colors.white,
+                            ),
+                          );
+                        },
+                      ),
+                      IconButton(
+                        onPressed: _player.seekToNext,
+                        icon: const Icon(Icons.skip_next_rounded,
+                            color: Colors.white),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
         );
       },
     );
   }
 }
 
-/// صفحه‌ی پخش با کنترل‌ها
 class PlayerScreen extends StatefulWidget {
   final AudioPlayer player;
   final List<SongModel> songs;
-  const PlayerScreen({super.key, required this.player, required this.songs});
+  final Set<int> favorites;
+  final ValueChanged<int> onToggleFavorite;
+
+  const PlayerScreen({
+    super.key,
+    required this.player,
+    required this.songs,
+    required this.favorites,
+    required this.onToggleFavorite,
+  });
 
   @override
   State<PlayerScreen> createState() => _PlayerScreenState();
@@ -251,8 +663,8 @@ class PlayerScreen extends StatefulWidget {
 class _PlayerScreenState extends State<PlayerScreen> {
   AudioPlayer get _player => widget.player;
 
-  void _cycleLoop(LoopMode current) {
-    final next = switch (current) {
+  void _cycleLoop(LoopMode mode) {
+    final next = switch (mode) {
       LoopMode.off => LoopMode.all,
       LoopMode.all => LoopMode.one,
       LoopMode.one => LoopMode.off,
@@ -262,133 +674,265 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-
-    return Scaffold(
-      appBar: AppBar(title: const Text('در حال پخش')),
-      body: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 24),
-        child: Column(
-          children: [
-            const SizedBox(height: 24),
-            const NifiLogo(size: 220),
-            const SizedBox(height: 32),
-
-            StreamBuilder<int?>(
-              stream: _player.currentIndexStream,
-              builder: (_, snap) {
-                final i = snap.data ?? 0;
-                final name = i < widget.songs.length ? widget.songs[i].title : '';
-                return Text(
-                  name,
-                  textAlign: TextAlign.center,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
-                );
-              },
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(
+        body: Container(
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [_panel, _ink, _ink],
             ),
-            const SizedBox(height: 16),
-
-            StreamBuilder<Duration>(
-              stream: _player.positionStream,
-              builder: (_, pos) => StreamBuilder<Duration?>(
-                stream: _player.durationStream,
-                builder: (_, dur) {
-                  final total = dur.data?.inMilliseconds ?? 0;
-                  final current = pos.data?.inMilliseconds ?? 0;
-                  return Column(
-                    children: [
-                      Slider(
-                        value: (current > total ? total : current).toDouble(),
-                        max: total == 0 ? 1 : total.toDouble(),
-                        onChanged: (v) =>
-                            _player.seek(Duration(milliseconds: v.toInt())),
-                      ),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          ),
+          child: SafeArea(
+            child: StreamBuilder<int?>(
+              stream: _player.currentIndexStream,
+              builder: (context, snapshot) {
+                final index = snapshot.data ?? 0;
+                if (index >= widget.songs.length) {
+                  return const Center(child: Text('آهنگی در صف پخش نیست'));
+                }
+                final song = widget.songs[index];
+                final liked = widget.favorites.contains(song.id);
+                return Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                      child: Row(
                         children: [
-                          Text(formatDuration(current)),
-                          Text(formatDuration(total)),
+                          IconButton(
+                            onPressed: () => Navigator.pop(context),
+                            icon: const Icon(Icons.keyboard_arrow_down_rounded,
+                                size: 30),
+                          ),
+                          const Expanded(
+                            child: Text(
+                              'اکنون در حال پخش',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                          IconButton(
+                            onPressed: () {},
+                            icon: const Icon(Icons.more_horiz_rounded),
+                          ),
                         ],
                       ),
-                    ],
-                  );
-                },
-              ),
-            ),
-            const SizedBox(height: 12),
-
-            StreamBuilder<PlayerState>(
-              stream: _player.playerStateStream,
-              builder: (_, snap) {
-                final playing = snap.data?.playing ?? false;
-                return Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                  children: [
-                    IconButton(
-                      iconSize: 36,
-                      icon: const Icon(Icons.skip_previous_rounded),
-                      onPressed:
-                          _player.hasPrevious ? _player.seekToPrevious : null,
                     ),
+                    const Spacer(),
                     Container(
+                      width: 270,
+                      height: 270,
                       decoration: BoxDecoration(
-                        color: cs.primary,
-                        shape: BoxShape.circle,
+                        borderRadius: BorderRadius.circular(34),
+                        boxShadow: [
+                          BoxShadow(
+                            color: _violet.withValues(alpha: .25),
+                            blurRadius: 48,
+                            spreadRadius: 2,
+                          ),
+                        ],
                       ),
-                      child: IconButton(
-                        iconSize: 48,
-                        color: cs.onPrimary,
-                        icon: Icon(playing
-                            ? Icons.pause_rounded
-                            : Icons.play_arrow_rounded),
-                        onPressed: () =>
-                            playing ? _player.pause() : _player.play(),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(34),
+                        child: QueryArtworkWidget(
+                          id: song.id,
+                          type: ArtworkType.AUDIO,
+                          artworkFit: BoxFit.cover,
+                          artworkWidth: 270,
+                          artworkHeight: 270,
+                          nullArtworkWidget: Container(
+                            decoration: const BoxDecoration(
+                              gradient: LinearGradient(
+                                colors: [_violet, Color(0xFF263D66), _cyan],
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                              ),
+                            ),
+                            child: const Icon(Icons.graphic_eq_rounded,
+                                color: Colors.white, size: 110),
+                          ),
+                        ),
                       ),
                     ),
-                    IconButton(
-                      iconSize: 36,
-                      icon: const Icon(Icons.skip_next_rounded),
-                      onPressed: _player.hasNext ? _player.seekToNext : null,
+                    const Spacer(),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 30),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  song.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                      fontSize: 21,
+                                      fontWeight: FontWeight.w900),
+                                ),
+                                const SizedBox(height: 7),
+                                Text(
+                                  song.artist ?? 'هنرمند ناشناس',
+                                  style: const TextStyle(
+                                      color: Colors.white60, fontSize: 13),
+                                ),
+                              ],
+                            ),
+                          ),
+                          IconButton(
+                            onPressed: () =>
+                                widget.onToggleFavorite(song.id),
+                            icon: Icon(
+                              liked
+                                  ? Icons.favorite_rounded
+                                  : Icons.favorite_border_rounded,
+                              color: liked
+                                  ? const Color(0xFFFF6B91)
+                                  : Colors.white70,
+                              size: 27,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
+                    const SizedBox(height: 22),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 25),
+                      child: StreamBuilder<Duration>(
+                        stream: _player.positionStream,
+                        builder: (context, position) {
+                          return StreamBuilder<Duration?>(
+                            stream: _player.durationStream,
+                            builder: (context, duration) {
+                              final total = duration.data?.inMilliseconds ?? 0;
+                              final current =
+                                  position.data?.inMilliseconds ?? 0;
+                              final value = current.clamp(0, total > 0 ? total : 1);
+                              return Column(
+                                children: [
+                                  Slider(
+                                    value: value.toDouble(),
+                                    max: total > 0 ? total.toDouble() : 1,
+                                    onChanged: (v) => _player.seek(
+                                      Duration(milliseconds: v.toInt()),
+                                    ),
+                                  ),
+                                  Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Text(formatDuration(current),
+                                          style: const TextStyle(
+                                              color: Colors.white54,
+                                              fontSize: 11)),
+                                      Text(formatDuration(total),
+                                          style: const TextStyle(
+                                              color: Colors.white54,
+                                              fontSize: 11)),
+                                    ],
+                                  ),
+                                ],
+                              );
+                            },
+                          );
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    StreamBuilder<PlayerState>(
+                      stream: _player.playerStateStream,
+                      builder: (context, snapshot) {
+                        final playing = snapshot.data?.playing ?? false;
+                        return Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            IconButton(
+                              onPressed: _player.seekToPrevious,
+                              icon: const Icon(Icons.skip_previous_rounded),
+                              iconSize: 38,
+                            ),
+                            const SizedBox(width: 22),
+                            Container(
+                              decoration: const BoxDecoration(
+                                shape: BoxShape.circle,
+                                gradient: LinearGradient(
+                                  colors: [_violet, Color(0xFF6A58D5)],
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Color(0x559B7BFF),
+                                    blurRadius: 25,
+                                    offset: Offset(0, 8),
+                                  ),
+                                ],
+                              ),
+                              child: IconButton(
+                                onPressed: () => playing
+                                    ? _player.pause()
+                                    : _player.play(),
+                                icon: Icon(
+                                  playing
+                                      ? Icons.pause_rounded
+                                      : Icons.play_arrow_rounded,
+                                  color: Colors.white,
+                                ),
+                                iconSize: 42,
+                              ),
+                            ),
+                            const SizedBox(width: 22),
+                            IconButton(
+                              onPressed: _player.seekToNext,
+                              icon: const Icon(Icons.skip_next_rounded),
+                              iconSize: 38,
+                            ),
+                          ],
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      children: [
+                        StreamBuilder<bool>(
+                          stream: _player.shuffleModeEnabledStream,
+                          builder: (context, snapshot) {
+                            final on = snapshot.data ?? false;
+                            return IconButton(
+                              onPressed: () =>
+                                  _player.setShuffleModeEnabled(!on),
+                              icon: Icon(Icons.shuffle_rounded,
+                                  color: on ? _violet : Colors.white54),
+                            );
+                          },
+                        ),
+                        StreamBuilder<LoopMode>(
+                          stream: _player.loopModeStream,
+                          builder: (context, snapshot) {
+                            final mode = snapshot.data ?? LoopMode.off;
+                            return IconButton(
+                              onPressed: () => _cycleLoop(mode),
+                              icon: Icon(
+                                mode == LoopMode.one
+                                    ? Icons.repeat_one_rounded
+                                    : Icons.repeat_rounded,
+                                color: mode == LoopMode.off
+                                    ? Colors.white54
+                                    : _violet,
+                              ),
+                            );
+                          },
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 22),
                   ],
                 );
               },
             ),
-            const SizedBox(height: 16),
-
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-              children: [
-                StreamBuilder<bool>(
-                  stream: _player.shuffleModeEnabledStream,
-                  builder: (_, snap) {
-                    final on = snap.data ?? false;
-                    return IconButton(
-                      icon: Icon(Icons.shuffle_rounded,
-                          color: on ? cs.primary : null),
-                      onPressed: () => _player.setShuffleModeEnabled(!on),
-                    );
-                  },
-                ),
-                StreamBuilder<LoopMode>(
-                  stream: _player.loopModeStream,
-                  builder: (_, snap) {
-                    final mode = snap.data ?? LoopMode.off;
-                    final icon = mode == LoopMode.one
-                        ? Icons.repeat_one_rounded
-                        : Icons.repeat_rounded;
-                    return IconButton(
-                      icon: Icon(icon,
-                          color: mode == LoopMode.off ? null : cs.primary),
-                      onPressed: () => _cycleLoop(mode),
-                    );
-                  },
-                ),
-              ],
-            ),
-          ],
+          ),
         ),
       ),
     );
