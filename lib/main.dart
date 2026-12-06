@@ -5,6 +5,7 @@ import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 import 'package:on_audio_query/on_audio_query.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -23,6 +24,8 @@ const _panel = Color(0xFF151A2B);
 const _violet = Color(0xFF9B7BFF);
 const _cyan = Color(0xFF63D9E8);
 
+enum PlayerTheme { midnight, ocean, glass, light }
+
 class NifiPlayerApp extends StatefulWidget {
   const NifiPlayerApp({super.key});
 
@@ -31,18 +34,71 @@ class NifiPlayerApp extends StatefulWidget {
 }
 
 class _NifiPlayerAppState extends State<NifiPlayerApp> {
-  ThemeMode _themeMode = ThemeMode.dark;
+  PlayerTheme _theme = PlayerTheme.midnight;
+  String _language = 'fa';
+  bool _settingsLoaded = false;
 
   @override
-  Widget build(BuildContext context) {
-    final dark = ThemeData(
+  void initState() {
+    super.initState();
+    _restoreSettings();
+  }
+
+  Future<void> _restoreSettings() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final themeName = prefs.getString('player_theme') ?? 'midnight';
+      final language = prefs.getString('player_language') ?? 'fa';
+      if (!mounted) return;
+      setState(() {
+        _theme = PlayerTheme.values.firstWhere(
+          (item) => item.name == themeName,
+          orElse: () => PlayerTheme.midnight,
+        );
+        _language = ['fa', 'en', 'tr', 'ar'].contains(language) ? language : 'fa';
+        _settingsLoaded = true;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _settingsLoaded = true);
+    }
+  }
+
+  Future<void> _saveSettings() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('player_theme', _theme.name);
+    await prefs.setString('player_language', _language);
+  }
+
+  ThemeData _makeTheme(Brightness brightness) {
+    final seed = switch (_theme) {
+      PlayerTheme.ocean => const Color(0xFF16B8C8),
+      PlayerTheme.glass => const Color(0xFF9B7BFF),
+      PlayerTheme.light => const Color(0xFF6750A4),
+      PlayerTheme.midnight => _violet,
+    };
+    final dark = brightness == Brightness.dark;
+    final surface = switch (_theme) {
+      PlayerTheme.ocean => const Color(0xFF102631),
+      PlayerTheme.glass => const Color(0xAA20243A),
+      PlayerTheme.light => const Color(0xFFF2EFF9),
+      PlayerTheme.midnight => _panel,
+    };
+    return ThemeData(
       useMaterial3: true,
-      brightness: Brightness.dark,
-      scaffoldBackgroundColor: _ink,
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: _violet,
-        brightness: Brightness.dark,
-        surface: _panel,
+      brightness: brightness,
+      scaffoldBackgroundColor: dark ? const Color(0xFF090B14) : const Color(0xFFF7F5FC),
+      colorScheme: ColorScheme.fromSeed(seedColor: seed, brightness: brightness, surface: surface),
+      cardTheme: CardThemeData(
+        color: _theme == PlayerTheme.glass
+            ? surface.withValues(alpha: .72)
+            : surface,
+        elevation: _theme == PlayerTheme.glass ? 0 : 1,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(
+            color: dark ? Colors.white.withValues(alpha: .10) : Colors.black.withValues(alpha: .06),
+          ),
+        ),
       ),
       appBarTheme: const AppBarTheme(
         backgroundColor: Colors.transparent,
@@ -50,29 +106,130 @@ class _NifiPlayerAppState extends State<NifiPlayerApp> {
         elevation: 0,
       ),
       sliderTheme: SliderThemeData(
-        activeTrackColor: _violet,
-        inactiveTrackColor: Colors.white12,
-        thumbColor: Colors.white,
-        overlayColor: _violet.withValues(alpha: .16),
+        activeTrackColor: seed,
+        inactiveTrackColor: dark ? Colors.white12 : Colors.black12,
+        thumbColor: dark ? Colors.white : seed,
       ),
     );
-    final light = ThemeData(
-      useMaterial3: true,
-      brightness: Brightness.light,
-      colorScheme: ColorScheme.fromSeed(seedColor: _violet),
-    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = _makeTheme(_theme == PlayerTheme.light ? Brightness.light : Brightness.dark);
+    final light = _makeTheme(Brightness.light);
     return MaterialApp(
       title: 'NifiPlayer',
       debugShowCheckedModeBanner: false,
-      themeMode: _themeMode,
+      themeMode: _theme == PlayerTheme.light ? ThemeMode.light : ThemeMode.dark,
       theme: light,
-      darkTheme: dark,
+      darkTheme: theme,
       home: HomeScreen(
-        isDark: _themeMode == ThemeMode.dark,
-        onToggleTheme: () => setState(() {
-          _themeMode =
-              _themeMode == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;
-        }),
+        isDark: _theme != PlayerTheme.light,
+        onToggleTheme: () {
+          setState(() => _theme = _theme == PlayerTheme.light ? PlayerTheme.midnight : PlayerTheme.light);
+          _saveSettings();
+        },
+        theme: _theme,
+        language: _language,
+        onOpenSettings: () async {
+          final result = await Navigator.of(context).push<({PlayerTheme theme, String language})>(
+            MaterialPageRoute(
+              builder: (_) => SettingsScreen(theme: _theme, language: _language),
+            ),
+          );
+          if (result != null && mounted) {
+            setState(() {
+              _theme = result.theme;
+              _language = result.language;
+            });
+            await _saveSettings();
+          }
+        },
+      ),
+    );
+  }
+}
+
+class SettingsScreen extends StatefulWidget {
+  final PlayerTheme theme;
+  final String language;
+  const SettingsScreen({super.key, required this.theme, required this.language});
+
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  late PlayerTheme _theme = widget.theme;
+  late String _language = widget.language;
+
+  String get _settingsTitle => switch (_language) {
+    'en' => 'Settings', 'tr' => 'Ayarlar', 'ar' => 'الإعدادات', _ => 'تنظیمات'
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final labels = {
+      PlayerTheme.midnight: _language == 'en' ? 'Midnight' : _language == 'tr' ? 'Gece' : _language == 'ar' ? 'منتصف الليل' : 'نیمه‌شب',
+      PlayerTheme.ocean: _language == 'en' ? 'Ocean' : _language == 'tr' ? 'Okyanus' : _language == 'ar' ? 'المحيط' : 'اقیانوسی',
+      PlayerTheme.glass: _language == 'en' ? 'Glass' : _language == 'tr' ? 'Cam' : _language == 'ar' ? 'زجاجي' : 'شیشه‌ای',
+      PlayerTheme.light: _language == 'en' ? 'Light' : _language == 'tr' ? 'Açık' : _language == 'ar' ? 'فاتح' : 'روشن',
+    };
+    final langNames = {'fa':'فارسی','en':'English','tr':'Türkçe','ar':'العربية'};
+    return Directionality(
+      textDirection: _language == 'en' || _language == 'tr' ? TextDirection.ltr : TextDirection.rtl,
+      child: Scaffold(
+        appBar: AppBar(title: Text(_settingsTitle)),
+        body: ListView(
+          padding: const EdgeInsets.all(18),
+          children: [
+            Text(_language == 'en' ? 'Appearance' : _language == 'tr' ? 'Görünüm' : _language == 'ar' ? 'المظهر' : 'ظاهر برنامه',
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 12),
+            ...PlayerTheme.values.map((theme) => Card(
+              child: RadioListTile<PlayerTheme>(
+                value: theme,
+                groupValue: _theme,
+                onChanged: (value) => setState(() => _theme = value!),
+                title: Text(labels[theme]!),
+                secondary: Container(
+                  width: 42, height: 42,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(13),
+                    gradient: LinearGradient(colors: switch (theme) {
+                      PlayerTheme.midnight => [const Color(0xFF090B14), _violet],
+                      PlayerTheme.ocean => [const Color(0xFF102631), const Color(0xFF16B8C8)],
+                      PlayerTheme.glass => [const Color(0xFF33314F), const Color(0xAA9B7BFF)],
+                      PlayerTheme.light => [Colors.white, const Color(0xFFB9A7E8)],
+                    }),
+                    border: Border.all(color: Colors.white24),
+                  ),
+                  child: Icon(theme == PlayerTheme.glass ? Icons.blur_on_rounded : Icons.palette_rounded, color: Colors.white),
+                ),
+              ),
+            )),
+            const SizedBox(height: 24),
+            Text(_language == 'en' ? 'Language' : _language == 'tr' ? 'Dil' : _language == 'ar' ? 'اللغة' : 'زبان',
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 10),
+            Card(
+              child: Column(
+                children: langNames.entries.map((entry) => RadioListTile<String>(
+                  value: entry.key,
+                  groupValue: _language,
+                  onChanged: (value) => setState(() => _language = value!),
+                  title: Text(entry.value),
+                )).toList(),
+              ),
+            ),
+            const SizedBox(height: 26),
+            FilledButton.icon(
+              onPressed: () => Navigator.pop(context, (theme: _theme, language: _language)),
+              icon: const Icon(Icons.check_rounded),
+              label: Text(_language == 'en' ? 'Apply settings' : _language == 'tr' ? 'Uygula' : _language == 'ar' ? 'تطبيق' : 'اعمال تنظیمات'),
+            ),
+          ],
+        ),
       ),
     );
   }
