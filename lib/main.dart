@@ -385,7 +385,6 @@ class _HomeScreenState extends State<HomeScreen> {
         )).toList(),
       );
       await _player.setAudioSource(source, initialIndex: index);
-      await _player.play();
       if (!mounted) return;
       setState(() => _hasStarted = true);
       Navigator.of(context).push(
@@ -398,6 +397,9 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ),
       );
+      // AudioPlayer.play() completes when playback ends; don't await it
+      // before navigating to the player screen.
+      unawaited(_player.play());
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
