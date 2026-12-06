@@ -126,7 +126,7 @@ jobs:
           ]
           for permission in permissions:
               if permission.split('"')[1] not in s:
-                  s = s.replace('<application', permission + '\\n    <application', 1)
+                  s = s.replace('<application', permission + '\n    <application', 1)
           s = s.replace('android:name=".MainActivity"', 'android:name="com.ryanheise.audioservice.AudioServiceActivity"')
           service = """
               <service android:name="com.ryanheise.audioservice.AudioService"
@@ -144,7 +144,7 @@ jobs:
               </receiver>
           """
           if 'com.ryanheise.audioservice.AudioService' not in s:
-              s = s.replace('</application>', service + '\\n    </application>', 1)
+              s = s.replace('</application>', service + '\n    </application>', 1)
           p.write_text(s)
           PY
 
