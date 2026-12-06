@@ -1,9 +1,22 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:just_audio_background/just_audio_background.dart';
 import 'package:on_audio_query/on_audio_query.dart';
 import 'package:permission_handler/permission_handler.dart';
 
-void main() => runApp(const NifiPlayerApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await JustAudioBackground.init(
+    androidNotificationChannelId: 'com.nifi.nifiplayer.audio',
+    androidNotificationChannelName: 'پخش موسیقی NifiPlayer',
+    androidNotificationChannelDescription: 'کنترل پخش موسیقی',
+    androidNotificationOngoing: true,
+    androidStopForegroundOnPause: false,
+  );
+  runApp(const NifiPlayerApp());
+}
 
 const _ink = Color(0xFF090B14);
 const _panel = Color(0xFF151A2B);
@@ -94,6 +107,8 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _permissionDenied = false;
   bool _favoritesOnly = false;
   bool _hasStarted = false;
+  String _sortMode = 'title';
+  bool _ascending = true;
 
   List<SongModel> get _playableSongs =>
       _songs.where((song) => song.uri != null).toList();
@@ -161,9 +176,17 @@ class _HomeScreenState extends State<HomeScreen> {
     if (index < 0) return;
     try {
       final source = ConcatenatingAudioSource(
-        children: songs
-            .map((item) => AudioSource.uri(Uri.parse(item.uri!)))
-            .toList(),
+        children: songs.map((item) => AudioSource.uri(
+          Uri.parse(item.uri!),
+          tag: MediaItem(
+            id: item.id.toString(),
+            title: item.title,
+            artist: item.artist == null || item.artist == '<unknown>'
+                ? 'هنرمند ناشناس'
+                : item.artist!,
+            album: item.album ?? 'بدون آلبوم',
+          ),
+        )).toList(),
       );
       await _player.setAudioSource(source, initialIndex: index);
       await _player.play();
@@ -205,6 +228,23 @@ class _HomeScreenState extends State<HomeScreen> {
       return matchesSearch &&
           (!_favoritesOnly || _favorites.contains(song.id));
     }).toList();
+    filtered.sort((a, b) {
+      int result;
+      switch (_sortMode) {
+        case 'artist':
+          result = (a.artist ?? '').toLowerCase().compareTo((b.artist ?? '').toLowerCase());
+          break;
+        case 'duration':
+          result = (a.duration ?? 0).compareTo(b.duration ?? 0);
+          break;
+        case 'path':
+          result = a.data.toLowerCase().compareTo(b.data.toLowerCase());
+          break;
+        default:
+          result = a.title.toLowerCase().compareTo(b.title.toLowerCase());
+      }
+      return _ascending ? result : -result;
+    });
 
     return Directionality(
       textDirection: TextDirection.rtl,
@@ -386,6 +426,25 @@ class _HomeScreenState extends State<HomeScreen> {
             setState(() => _favoritesOnly = true);
           }),
           const SizedBox(width: 8),
+          PopupMenuButton<String>(
+            tooltip: 'مرتب‌سازی آهنگ‌ها',
+            icon: const Icon(Icons.sort_rounded, size: 21),
+            onSelected: (value) => setState(() {
+              if (value == 'direction') {
+                _ascending = !_ascending;
+              } else {
+                _sortMode = value;
+              }
+            }),
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'title', child: Text('بر اساس نام آهنگ')),
+              PopupMenuItem(value: 'artist', child: Text('بر اساس خواننده')),
+              PopupMenuItem(value: 'duration', child: Text('بر اساس مدت زمان')),
+              PopupMenuItem(value: 'path', child: Text('بر اساس مسیر فایل')),
+              PopupMenuDivider(),
+              PopupMenuItem(value: 'direction', child: Text('تغییر صعودی / نزولی')),
+            ],
+          ),
           Text(
             '$count',
             style: TextStyle(
@@ -662,6 +721,63 @@ class PlayerScreen extends StatefulWidget {
 
 class _PlayerScreenState extends State<PlayerScreen> {
   AudioPlayer get _player => widget.player;
+  Timer? _sleepTimer;
+
+  @override
+  void dispose() {
+    _sleepTimer?.cancel();
+    super.dispose();
+  }
+
+  void _setSleepTimer(int minutes) {
+    _sleepTimer?.cancel();
+    _sleepTimer = Timer(Duration(minutes: minutes), () {
+      _player.pause();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تایمر خواب: پخش متوقف شد')),
+        );
+      }
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('پخش پس از $minutes دقیقه متوقف می‌شود')),
+    );
+  }
+
+  void _showQueue() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: _panel,
+      builder: (context) => SafeArea(
+        child: SizedBox(
+          height: MediaQuery.of(context).size.height * .65,
+          child: Column(children: [
+            const Padding(
+              padding: EdgeInsets.all(18),
+              child: Text('صف پخش', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+            ),
+            Expanded(child: ListView.builder(
+              itemCount: widget.songs.length,
+              itemBuilder: (context, index) {
+                final song = widget.songs[index];
+                return ListTile(
+                  leading: const Icon(Icons.music_note_rounded, color: _violet),
+                  title: Text(song.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  subtitle: Text(song.artist ?? 'هنرمند ناشناس'),
+                  onTap: () {
+                    _player.seek(Duration.zero, index: index);
+                    _player.play();
+                    Navigator.pop(context);
+                  },
+                );
+              },
+            )),
+          ]),
+        ),
+      ),
+    );
+  }
 
   void _cycleLoop(LoopMode mode) {
     final next = switch (mode) {
@@ -713,15 +829,41 @@ class _PlayerScreenState extends State<PlayerScreen> {
                               style: TextStyle(fontWeight: FontWeight.w700),
                             ),
                           ),
-                          IconButton(
-                            onPressed: () {},
+                          PopupMenuButton<String>(
                             icon: const Icon(Icons.more_horiz_rounded),
+                            onSelected: (value) {
+                              if (value == 'queue') _showQueue();
+                              if (value == 'sleep15') _setSleepTimer(15);
+                              if (value == 'sleep30') _setSleepTimer(30);
+                              if (value == 'sleep60') _setSleepTimer(60);
+                              if (value == 'sleepOff') {
+                                _sleepTimer?.cancel();
+                                _sleepTimer = null;
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(content: Text('تایمر خواب لغو شد')),
+                                );
+                              }
+                            },
+                            itemBuilder: (_) => const [
+                              PopupMenuItem(value: 'queue', child: Text('صف پخش')),
+                              PopupMenuDivider(),
+                              PopupMenuItem(value: 'sleep15', child: Text('توقف خودکار · ۱۵ دقیقه')),
+                              PopupMenuItem(value: 'sleep30', child: Text('توقف خودکار · ۳۰ دقیقه')),
+                              PopupMenuItem(value: 'sleep60', child: Text('توقف خودکار · ۶۰ دقیقه')),
+                              PopupMenuItem(value: 'sleepOff', child: Text('لغو تایمر خواب')),
+                            ],
                           ),
                         ],
                       ),
                     ),
                     const Spacer(),
-                    Container(
+                    StreamBuilder<PlayerState>(
+                      stream: _player.playerStateStream,
+                      builder: (context, state) => AnimatedScale(
+                        scale: state.data?.playing == true ? 1.035 : 0.96,
+                        duration: const Duration(milliseconds: 650),
+                        curve: Curves.easeInOutCubic,
+                        child: Container(
                       width: 270,
                       height: 270,
                       decoration: BoxDecoration(
@@ -754,6 +896,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                 color: Colors.white, size: 110),
                           ),
                         ),
+                      ),
+                    ),
                       ),
                     ),
                     const Spacer(),
@@ -893,6 +1037,47 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       },
                     ),
                     const SizedBox(height: 14),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        PopupMenuButton<double>(
+                          tooltip: 'سرعت پخش',
+                          initialValue: 1.0,
+                          onSelected: (speed) => _player.setSpeed(speed),
+                          itemBuilder: (_) => const [
+                            PopupMenuItem(value: 0.75, child: Text('۰٫۷۵×')),
+                            PopupMenuItem(value: 1.0, child: Text('۱× معمولی')),
+                            PopupMenuItem(value: 1.25, child: Text('۱٫۲۵×')),
+                            PopupMenuItem(value: 1.5, child: Text('۱٫۵×')),
+                            PopupMenuItem(value: 2.0, child: Text('۲×')),
+                          ],
+                          child: const Padding(
+                            padding: EdgeInsets.all(10),
+                            child: Row(children: [Icon(Icons.speed_rounded, color: Colors.white60), SizedBox(width: 5), Text('سرعت', style: TextStyle(color: Colors.white60))]),
+                          ),
+                        ),
+                        const SizedBox(width: 24),
+                        PopupMenuButton<String>(
+                          tooltip: 'تایمر خواب',
+                          onSelected: (value) {
+                            if (value == 'off') { _sleepTimer?.cancel(); _sleepTimer = null; }
+                            if (value == '15') _setSleepTimer(15);
+                            if (value == '30') _setSleepTimer(30);
+                            if (value == '60') _setSleepTimer(60);
+                          },
+                          itemBuilder: (_) => const [
+                            PopupMenuItem(value: '15', child: Text('۱۵ دقیقه')),
+                            PopupMenuItem(value: '30', child: Text('۳۰ دقیقه')),
+                            PopupMenuItem(value: '60', child: Text('۶۰ دقیقه')),
+                            PopupMenuItem(value: 'off', child: Text('لغو تایمر')),
+                          ],
+                          child: const Padding(
+                            padding: EdgeInsets.all(10),
+                            child: Row(children: [Icon(Icons.bedtime_rounded, color: Colors.white60), SizedBox(width: 5), Text('تایمر خواب', style: TextStyle(color: Colors.white60))]),
+                          ),
+                        ),
+                      ],
+                    ),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                       children: [
