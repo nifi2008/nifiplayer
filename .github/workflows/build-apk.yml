@@ -242,8 +242,10 @@ jobs:
           APK="build/app/outputs/flutter-apk/app-release.apk"
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n1)"
           "$APKSIGNER" verify --verbose --print-certs "$APK"
-          KEYSTORE_SHA="$(keytool -list -v -keystore android/app/nifiplayer-release.jks -alias "$KEY_ALIAS" -storepass "$KEYSTORE_PASSWORD" 2>/dev/null | awk -F': ' '/SHA256:/{print $2; exit}' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
-          APK_SHA="$("$APKSIGNER" verify --print-certs "$APK" 2>&1 | awk -F': ' '/certificate SHA-256 digest:/{print $2; exit}' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          KEYSTORE_SHA="$(keytool -exportcert -keystore android/app/nifiplayer-release.jks -alias "$KEY_ALIAS" -storepass "$KEYSTORE_PASSWORD" 2>/dev/null | sha256sum | awk '{print $1}')"
+          APK_SHA="$("$APKSIGNER" verify --print-certs "$APK" 2>&1 | sed -n 's/.*certificate SHA-256 digest: //p' | head -n1 | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          echo "Keystore certificate SHA-256: $KEYSTORE_SHA"
+          echo "APK signer SHA-256: $APK_SHA"
           test -n "$KEYSTORE_SHA" && test "$KEYSTORE_SHA" = "$APK_SHA" || { echo "APK signer does not match configured release keystore"; exit 1; }
 
       - name: Upload APK
