@@ -73,6 +73,7 @@ jobs:
                   }
               }''', 1)
               s = s.replace('signingConfig = signingConfigs.debug', 'signingConfig = signingConfigs.getByName("release")')
+              s = s.replace('signingConfig = signingConfigs.getByName("debug")', 'signingConfig = signingConfigs.getByName("release")')
               kts.write_text(s)
           else:
               groovy = app / 'build.gradle'
@@ -232,6 +233,18 @@ jobs:
 
       - name: Build release APK
         run: flutter build apk --release
+
+      - name: Verify APK signature
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          APK="build/app/outputs/flutter-apk/app-release.apk"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n1)"
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
+          KEYSTORE_SHA="$(keytool -list -v -keystore android/app/nifiplayer-release.jks -alias "$KEY_ALIAS" -storepass "$KEYSTORE_PASSWORD" 2>/dev/null | awk -F': ' '/SHA256:/{print $2; exit}' | tr -d ':')"
+          APK_SHA="$("$APKSIGNER" verify --print-certs "$APK" 2>&1 | awk -F': ' '/Signer #1 certificate SHA-256 digest:/{print $2; exit}' | tr -d ':')"
+          test -n "$KEYSTORE_SHA" && test "$KEYSTORE_SHA" = "$APK_SHA" || { echo "APK signer does not match configured release keystore"; exit 1; }
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
