@@ -61,7 +61,8 @@ jobs:
           kts = app / 'build.gradle.kts'
           if kts.exists():
               s = kts.read_text()
-              s = s.replace('android {', '''val keystoreProperties = java.util.Properties().apply { load(rootProject.file("app/key.properties").inputStream()) }
+              s = s.replace('android {', '''import java.util.Properties
+          val keystoreProperties = Properties().apply { load(file("key.properties").inputStream()) }
           android {
               signingConfigs {
                   create("release") {
