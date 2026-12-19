@@ -94,6 +94,16 @@ jobs:
       - name: Get dependencies
         run: flutter pub get
 
+      - name: Patch legacy on_audio_query Android manifest
+        run: |
+          MANIFEST=$(find "$HOME/.pub-cache" -path '*/on_audio_query_android-*/android/src/main/AndroidManifest.xml' -print -quit)
+          if [ -z "$MANIFEST" ]; then
+            echo "on_audio_query_android AndroidManifest.xml not found"
+            exit 1
+          fi
+          sed -i 's/ package="com.lucasjosino.on_audio_query"//' "$MANIFEST"
+          echo "Patched legacy package attribute in $MANIFEST"
+
       - name: Analyze and test
         run: |
           flutter analyze --no-fatal-infos
