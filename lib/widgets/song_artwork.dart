@@ -23,9 +23,9 @@ class SongArtwork extends StatelessWidget {
       borderRadius: BorderRadius.circular(radius),
       child: id == null
           ? placeholder
-          : QueryArtwork(
-              id,
-              ArtworkType.AUDIO,
+          : QueryArtworkWidget(
+              id: id,
+              type: ArtworkType.AUDIO,
               artworkWidth: size,
               artworkHeight: size,
               nullArtworkWidget: placeholder,
