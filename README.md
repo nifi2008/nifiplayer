@@ -26,7 +26,7 @@ lib/
 │   ├── home_screen.dart       کتابخانه، جستجو و فهرست آهنگ‌ها
 │   └── player_screen.dart     صفحه‌ی کامل پخش
 └── widgets/                   کاور، کارت آهنگ، نوار پخش کوچک، حالت خالی
- test/
+test/
 └── format_test.dart
 ```
 
