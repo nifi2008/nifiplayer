@@ -114,7 +114,7 @@ jobs:
           path = pathlib.Path(sys.argv[1])
           source = path.read_text()
           updated, count = re.subn(
-              r'(compileSdkVersion\\s+|compileSdk\\s*=\\s*)\\d+',
+              r'(compileSdkVersion\s+|compileSdk\s*=\s*)\d+',
               lambda match: match.group(1) + '35',
               source,
           )
