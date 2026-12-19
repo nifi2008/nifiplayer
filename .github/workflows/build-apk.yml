@@ -104,6 +104,26 @@ jobs:
           sed -i 's/ package="com.lucasjosino.on_audio_query"//' "$MANIFEST"
           echo "Patched legacy package attribute in $MANIFEST"
 
+          PLUGIN_GRADLE=$(find "$HOME/.pub-cache" -path '*/on_audio_query_android-*/android/build.gradle' -print -quit)
+          if [ -z "$PLUGIN_GRADLE" ]; then
+            echo "on_audio_query_android build.gradle not found"
+            exit 1
+          fi
+          python3 - "$PLUGIN_GRADLE" <<'PY'
+          import pathlib, re, sys
+          path = pathlib.Path(sys.argv[1])
+          source = path.read_text()
+          updated, count = re.subn(
+              r'(compileSdkVersion\\s+|compileSdk\\s*=\\s*)\\d+',
+              lambda match: match.group(1) + '35',
+              source,
+          )
+          if count == 0:
+              raise SystemExit('Could not find compileSdk setting in ' + str(path))
+          path.write_text(updated)
+          print(f'Updated {count} compileSdk setting(s) to 35 in {path}')
+          PY
+
       - name: Analyze and test
         run: |
           flutter analyze --no-fatal-infos
